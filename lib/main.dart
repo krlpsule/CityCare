@@ -14,8 +14,13 @@ class CityCareApp extends StatelessWidget {
       title: 'CityCare',
       debugShowCheckedModeBanner: false,
       theme: ThemeData(
-        colorScheme: ColorScheme.fromSeed(seedColor: kGreen),
         useMaterial3: true,
+        colorScheme: ColorScheme.fromSeed(
+          seedColor: kGreen,
+          primary: kNavy,
+          surface: Colors.white,
+        ),
+        scaffoldBackgroundColor: Colors.white,
       ),
       home: const CityCareHomeScreen(),
     );
