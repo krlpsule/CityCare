@@ -1,10 +1,11 @@
 import 'dart:io';
-
 import 'package:flutter/material.dart';
 import 'package:flutter_map/flutter_map.dart';
 import 'package:geolocator/geolocator.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:latlong2/latlong.dart';
+
+import 'api_service.dart';
 
 // ---------- Renkler ----------
 const kGreen = Color(0xFF8DB36F);
@@ -56,7 +57,9 @@ class CityCareHomeScreen extends StatelessWidget {
                   child: Container(
                     padding: const EdgeInsets.all(4),
                     decoration: const BoxDecoration(
-                        color: kGreen, shape: BoxShape.circle),
+                      color: kGreen,
+                      shape: BoxShape.circle,
+                    ),
                     child: const Icon(Icons.check, size: 20, color: kNavy),
                   ),
                 ),
@@ -66,8 +69,14 @@ class CityCareHomeScreen extends StatelessWidget {
               text: const TextSpan(
                 style: TextStyle(fontSize: 36, fontWeight: FontWeight.w800),
                 children: [
-                  TextSpan(text: 'City', style: TextStyle(color: kNavy)),
-                  TextSpan(text: 'Care', style: TextStyle(color: kGreen)),
+                  TextSpan(
+                    text: 'City',
+                    style: TextStyle(color: kNavy),
+                  ),
+                  TextSpan(
+                    text: 'Care',
+                    style: TextStyle(color: kGreen),
+                  ),
                 ],
               ),
             ),
@@ -78,6 +87,9 @@ class CityCareHomeScreen extends StatelessWidget {
               textAlign: TextAlign.center,
               style: TextStyle(fontSize: 15, color: kNavy),
             ),
+            const SizedBox(height: 16),
+            const PointsCard(),
+            const Spacer(),
             const Spacer(),
             Padding(
               padding: const EdgeInsets.symmetric(horizontal: 24),
@@ -90,7 +102,8 @@ class CityCareHomeScreen extends StatelessWidget {
                     onTap: () => Navigator.push(
                       context,
                       MaterialPageRoute(
-                          builder: (_) => const ChooseProblemScreen()),
+                        builder: (_) => const ChooseProblemScreen(),
+                      ),
                     ),
                   ),
                   const SizedBox(height: 12),
@@ -146,7 +159,9 @@ class _OutlinedButton extends StatelessWidget {
         label: Text(label, style: const TextStyle(color: kNavy, fontSize: 16)),
         style: OutlinedButton.styleFrom(
           side: BorderSide(color: borderColor, width: 1.5),
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(16),
+          ),
         ),
       ),
     );
@@ -227,10 +242,14 @@ class _ChooseProblemScreenState extends State<ChooseProblemScreen> {
                               children: [
                                 Icon(p.icon, size: 48, color: kNavy),
                                 const SizedBox(height: 8),
-                                Text(p.title,
-                                    textAlign: TextAlign.center,
-                                    style: const TextStyle(
-                                        color: kNavy, fontSize: 13)),
+                                Text(
+                                  p.title,
+                                  textAlign: TextAlign.center,
+                                  style: const TextStyle(
+                                    color: kNavy,
+                                    fontSize: 13,
+                                  ),
+                                ),
                               ],
                             ),
                           ),
@@ -238,8 +257,10 @@ class _ChooseProblemScreenState extends State<ChooseProblemScreen> {
                             const Positioned(
                               top: 6,
                               right: 6,
-                              child: Icon(Icons.check_circle_outline,
-                                  color: kNavy),
+                              child: Icon(
+                                Icons.check_circle_outline,
+                                color: kNavy,
+                              ),
                             ),
                         ],
                       ),
@@ -253,12 +274,13 @@ class _ChooseProblemScreenState extends State<ChooseProblemScreen> {
               onTap: selected == null
                   ? null
                   : () => Navigator.push(
-                        context,
-                        MaterialPageRoute(
-                          builder: (_) => LocationPhotoScreen(
-                              problem: problemTypes[selected!]),
+                      context,
+                      MaterialPageRoute(
+                        builder: (_) => LocationPhotoScreen(
+                          problem: problemTypes[selected!],
                         ),
                       ),
+                    ),
             ),
           ],
         ),
@@ -286,6 +308,7 @@ class _LocationPhotoScreenState extends State<LocationPhotoScreen> {
   LatLng? _selected; // işaretlenen konum
   XFile? _photo;
   bool _locating = false;
+  bool _sending = false;
 
   @override
   void dispose() {
@@ -321,8 +344,9 @@ class _LocationPhotoScreenState extends State<LocationPhotoScreen> {
       }
 
       final pos = await Geolocator.getCurrentPosition(
-        locationSettings:
-            const LocationSettings(accuracy: LocationAccuracy.high),
+        locationSettings: const LocationSettings(
+          accuracy: LocationAccuracy.high,
+        ),
       );
       final point = LatLng(pos.latitude, pos.longitude);
       if (!mounted) return;
@@ -360,31 +384,37 @@ class _LocationPhotoScreenState extends State<LocationPhotoScreen> {
     if (source == null) return;
 
     try {
-      final file =
-          await _picker.pickImage(source: source, imageQuality: 80);
+      final file = await _picker.pickImage(source: source, imageQuality: 80);
       if (file != null && mounted) setState(() => _photo = file);
     } catch (e) {
       _toast('Could not open camera/gallery.');
     }
   }
 
-  void _send() {
+  Future<void> _send() async {
     if (_selected == null) {
       _toast('Please select a location on the map.');
       return;
     }
-    // TODO: Burada sorunu backend'e / Firebase'e gönder.
-    final report = {
-      'problem': widget.problem.title.replaceAll('\n', ' '),
-      'lat': _selected!.latitude,
-      'lng': _selected!.longitude,
-      'description': _descController.text,
-      'photoPath': _photo?.path,
-    };
-    debugPrint('REPORT: $report');
-
-    _toast('Report sent. Thank you!');
-    Navigator.popUntil(context, (route) => route.isFirst);
+    setState(() => _sending = true);
+    try {
+      final result = await ApiService.submitReport(
+        problem: widget.problem.title.replaceAll('\n', ' '),
+        lat: _selected!.latitude,
+        lng: _selected!.longitude,
+        description: _descController.text,
+        hasPhoto: _photo != null,
+      );
+      if (!mounted) return;
+      _toast(result.message);
+      if (result.ok) {
+        Navigator.popUntil(context, (route) => route.isFirst);
+      }
+    } catch (e) {
+      _toast('Could not reach the server. Is n8n running?');
+    } finally {
+      if (mounted) setState(() => _sending = false);
+    }
   }
 
   @override
@@ -403,8 +433,10 @@ class _LocationPhotoScreenState extends State<LocationPhotoScreen> {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            const Text('Tap the map to mark the location of the issue.',
-                style: TextStyle(color: kNavy, fontSize: 15)),
+            const Text(
+              'Tap the map to mark the location of the issue.',
+              style: TextStyle(color: kNavy, fontSize: 15),
+            ),
             const SizedBox(height: 14),
 
             // ---------- HARİTA ----------
@@ -440,14 +472,19 @@ class _LocationPhotoScreenState extends State<LocationPhotoScreen> {
                                 width: 48,
                                 height: 48,
                                 alignment: Alignment.topCenter,
-                                child: const Icon(Icons.location_on,
-                                    size: 48, color: Colors.redAccent),
+                                child: const Icon(
+                                  Icons.location_on,
+                                  size: 48,
+                                  color: Colors.redAccent,
+                                ),
                               ),
                             ],
                           ),
                         const RichAttributionWidget(
                           attributions: [
-                            TextSourceAttribution('© OpenStreetMap contributors'),
+                            TextSourceAttribution(
+                              '© OpenStreetMap contributors',
+                            ),
                           ],
                         ),
                       ],
@@ -463,8 +500,9 @@ class _LocationPhotoScreenState extends State<LocationPhotoScreen> {
                             ? const SizedBox(
                                 width: 18,
                                 height: 18,
-                                child:
-                                    CircularProgressIndicator(strokeWidth: 2),
+                                child: CircularProgressIndicator(
+                                  strokeWidth: 2,
+                                ),
                               )
                             : const Icon(Icons.my_location, color: kNavy),
                       ),
@@ -478,7 +516,7 @@ class _LocationPhotoScreenState extends State<LocationPhotoScreen> {
               _selected == null
                   ? 'No location selected'
                   : 'Selected: ${_selected!.latitude.toStringAsFixed(5)}, '
-                      '${_selected!.longitude.toStringAsFixed(5)}',
+                        '${_selected!.longitude.toStringAsFixed(5)}',
               style: const TextStyle(color: kNavy, fontSize: 12),
             ),
             const SizedBox(height: 14),
@@ -490,12 +528,15 @@ class _LocationPhotoScreenState extends State<LocationPhotoScreen> {
               child: OutlinedButton.icon(
                 onPressed: _pickPhoto,
                 icon: const Icon(Icons.camera_alt_outlined, color: kNavy),
-                label: Text(_photo == null ? 'Add a photo' : 'Change photo',
-                    style: const TextStyle(color: kNavy)),
+                label: Text(
+                  _photo == null ? 'Add a photo' : 'Change photo',
+                  style: const TextStyle(color: kNavy),
+                ),
                 style: OutlinedButton.styleFrom(
                   side: const BorderSide(color: kNavy, width: 1.5),
                   shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(12)),
+                    borderRadius: BorderRadius.circular(12),
+                  ),
                 ),
               ),
             ),
@@ -530,8 +571,10 @@ class _LocationPhotoScreenState extends State<LocationPhotoScreen> {
             const SizedBox(height: 18),
 
             // ---------- AÇIKLAMA ----------
-            const Text('Description (optional)',
-                style: TextStyle(color: kNavy, fontSize: 14)),
+            const Text(
+              'Description (optional)',
+              style: TextStyle(color: kNavy, fontSize: 14),
+            ),
             const SizedBox(height: 6),
             TextField(
               controller: _descController,
@@ -550,7 +593,7 @@ class _LocationPhotoScreenState extends State<LocationPhotoScreen> {
               ),
             ),
             const SizedBox(height: 20),
-            _GreenButton(label: 'Send  ✓', onTap: _send),
+            _GreenButton(label: 'Send  ✓', onTap: _sending ? null : _send),
           ],
         ),
       ),
@@ -571,9 +614,14 @@ class _TitleChip extends StatelessWidget {
         border: Border.all(color: kNavy, width: 1.5),
         borderRadius: BorderRadius.circular(10),
       ),
-      child: Text(text,
-          style: const TextStyle(
-              color: kNavy, fontSize: 16, fontWeight: FontWeight.w500)),
+      child: Text(
+        text,
+        style: const TextStyle(
+          color: kNavy,
+          fontSize: 16,
+          fontWeight: FontWeight.w500,
+        ),
+      ),
     );
   }
 }
@@ -595,7 +643,9 @@ class _GreenButton extends StatelessWidget {
           disabledBackgroundColor: kGreenLight,
           foregroundColor: kNavy,
           elevation: 0,
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(16),
+          ),
         ),
         child: Text(label, style: const TextStyle(fontSize: 20)),
       ),
