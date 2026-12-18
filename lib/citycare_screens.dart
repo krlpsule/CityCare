@@ -1,4 +1,3 @@
-import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
@@ -6,235 +5,23 @@ import 'package:flutter_map/flutter_map.dart';
 import 'package:geolocator/geolocator.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:latlong2/latlong.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import 'api_service.dart';
+import 'app_theme.dart';
+import 'more_screens.dart';
 
-// ---------- Colors ----------
-const kGreen = Color(0xFF8DB36F);
-const kGreenLight = Color(0xFFDCEBD1);
-const kNavy = Color(0xFF2F4858);
-const kMuted = Color(0xFF6B7C85);
-
-// Default initial map center (Kocasinan, Kayseri)
-const kDefaultCenter = LatLng(38.7225, 35.4870);
-
-// ---------- Data Models ----------
-class ProblemType {
-  final String title;
-  final IconData icon;
-  final String department;
-
-  const ProblemType(this.title, this.icon, this.department);
-}
-
-const problemTypes = [
-  ProblemType(
-    'Street Light\nMalfunction',
-    Icons.lightbulb_outline,
-    'KCETAŞ / Street Lighting Unit',
-  ),
-  ProblemType(
-    'Water Leak\n(burst pipe)',
-    Icons.water_drop_outlined,
-    'KASKİ / Water & Sewerage',
-  ),
-  ProblemType(
-    'Road\nDamage',
-    Icons.add_road,
-    'Kocasinan Public Works',
-  ),
-  ProblemType(
-    'Sidewalk\nIssue',
-    Icons.directions_walk,
-    'Kocasinan Municipal Works',
-  ),
-];
-
-enum TrackingStage {
-  received('Request Received', 'Your report has been logged and verified.'),
-  forwarded('Forwarded to Unit', 'Routed to the responsible department.'),
-  teamAssigned('Field Team Assigned', 'A local field crew has been dispatched.'),
-  completed('Repair Completed', 'Field repair finished and ticket closed.');
-
-  final String label;
-  final String detail;
-  const TrackingStage(this.label, this.detail);
-
-  TrackingStage? get next {
-    final nextIndex = index + 1;
-    if (nextIndex < TrackingStage.values.length) {
-      return TrackingStage.values[nextIndex];
-    }
-    return null;
-  }
-}
-
-class ReportTicket {
-  final String id;
-  final ProblemType problem;
-  final LatLng location;
-  final String? photoPath;
-  final String note;
-  final DateTime createdAt;
-  final int pointsEarned;
-  final String statusTag;
-  TrackingStage stage;
-  final List<String> stageTimestamps;
-
-  ReportTicket({
-    required this.id,
-    required this.problem,
-    required this.location,
-    this.photoPath,
-    this.note = '',
-    required this.createdAt,
-    this.pointsEarned = 0,
-    this.statusTag = 'new',
-    this.stage = TrackingStage.received,
-    List<String>? stageTimestamps,
-  }) : stageTimestamps = stageTimestamps ?? [_formatClock(createdAt)];
-
-  static String _formatClock(DateTime dt) {
-    final h = dt.hour.toString().padLeft(2, '0');
-    final m = dt.minute.toString().padLeft(2, '0');
-    return '$h:$m';
-  }
-
-  void advanceStage() {
-    final nextStage = stage.next;
-    if (nextStage != null) {
-      stage = nextStage;
-      stageTimestamps.add(_formatClock(DateTime.now()));
-    }
-  }
-}
-
-class PushNotificationItem {
-  final String id;
-  final String ticketId;
-  final String title;
-  final String body;
-  final DateTime time;
-  bool unread;
-
-  PushNotificationItem({
-    required this.id,
-    required this.ticketId,
-    required this.title,
-    required this.body,
-    required this.time,
-    this.unread = true,
-  });
-}
-
-// ---------- Central Tracking & Notification Store ----------
-class CityCareStore {
-  CityCareStore._();
-  static final CityCareStore instance = CityCareStore._();
-
-  final ValueNotifier<List<ReportTicket>> tickets =
-      ValueNotifier<List<ReportTicket>>([
-    ReportTicket(
-      id: 'CC-1042',
-      problem: problemTypes[0],
-      location: const LatLng(38.7225, 35.4870),
-      note: 'Street light is out',
-      createdAt: DateTime.now().subtract(const Duration(hours: 2)),
-      pointsEarned: 15,
-      statusTag: 'new',
-      stage: TrackingStage.teamAssigned,
-      stageTimestamps: ['14:10', '14:25', '15:05'],
-    ),
-    ReportTicket(
-      id: 'CC-1038',
-      problem: problemTypes[1],
-      location: const LatLng(38.7240, 35.4890),
-      note: 'Water leaking near curb',
-      createdAt: DateTime.now().subtract(const Duration(days: 1)),
-      pointsEarned: 10,
-      statusTag: 'new',
-      stage: TrackingStage.completed,
-      stageTimestamps: ['09:00', '09:30', '11:15', '16:40'],
-    ),
-  ]);
-
-  final ValueNotifier<List<PushNotificationItem>> notifications =
-      ValueNotifier<List<PushNotificationItem>>([
-    PushNotificationItem(
-      id: 'N-1',
-      ticketId: 'CC-1042',
-      title: 'Field Team Assigned • CC-1042',
-      body: 'A field crew has been dispatched for Street Light Malfunction.',
-      time: DateTime.now().subtract(const Duration(minutes: 45)),
-    ),
-  ]);
-
-  void addTicket(ReportTicket ticket) {
-    tickets.value = [ticket, ...tickets.value];
-    pushNotification(
-      ticketId: ticket.id,
-      title: '${ticket.stage.label} • ${ticket.id}',
-      body:
-          '${ticket.problem.title.replaceAll('\n', ' ')} → ${ticket.stage.detail}',
-    );
-  }
-
-  void advanceTicketStage(String ticketId) {
-    final updated = tickets.value.map((t) {
-      if (t.id == ticketId && t.stage.next != null) {
-        t.advanceStage();
-        pushNotification(
-          ticketId: t.id,
-          title: '${t.stage.label} • ${t.id}',
-          body:
-              '${t.problem.title.replaceAll('\n', ' ')} → ${t.stage.detail}',
-        );
-      }
-      return t;
-    }).toList();
-    tickets.value = updated;
-  }
-
-  void pushNotification({
-    required String ticketId,
-    required String title,
-    required String body,
-  }) {
-    final item = PushNotificationItem(
-      id: 'N-${DateTime.now().microsecondsSinceEpoch}',
-      ticketId: ticketId,
-      title: title,
-      body: body,
-      time: DateTime.now(),
-    );
-    notifications.value = [item, ...notifications.value];
-  }
-
-  void markAllRead() {
-    notifications.value = notifications.value
-        .map(
-          (n) => PushNotificationItem(
-            id: n.id,
-            ticketId: n.ticketId,
-            title: n.title,
-            body: n.body,
-            time: n.time,
-            unread: false,
-          ),
-        )
-        .toList();
-  }
-}
+/// Alt menüdeki aktif sekme: 0 Home, 1 Nearby, 2 Track, 3 Profile
+final ValueNotifier<int> shellTab = ValueNotifier<int>(0);
 
 void showLivePushBanner(
   BuildContext context, {
   required String title,
   required String body,
-  VoidCallback? onOpenTracking,
+  VoidCallback? onTrack,
 }) {
   final messenger = ScaffoldMessenger.maybeOf(context);
   if (messenger == null) return;
-
   messenger
     ..hideCurrentSnackBar()
     ..showSnackBar(
@@ -253,256 +40,186 @@ void showLivePushBanner(
                 mainAxisSize: MainAxisSize.min,
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text(
-                    title,
-                    style: const TextStyle(
-                      color: Colors.white,
-                      fontWeight: FontWeight.w700,
-                      fontSize: 13,
-                    ),
-                  ),
+                  Text(title,
+                      style: const TextStyle(
+                          color: Colors.white,
+                          fontWeight: FontWeight.w700,
+                          fontSize: 13)),
                   const SizedBox(height: 2),
-                  Text(
-                    body,
-                    maxLines: 2,
-                    overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(color: Colors.white70, fontSize: 12),
-                  ),
+                  Text(body,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style:
+                          const TextStyle(color: Colors.white70, fontSize: 12)),
                 ],
               ),
             ),
           ],
         ),
-        action: onOpenTracking == null
+        action: onTrack == null
             ? null
             : SnackBarAction(
-                label: 'Track',
-                textColor: kGreen,
-                onPressed: onOpenTracking,
-              ),
+                label: 'Track', textColor: kGreen, onPressed: onTrack),
       ),
     );
 }
 
 // ======================================================
-// 1) HOME SCREEN
+// MAIN SHELL: Home | Nearby | Track | Profile
 // ======================================================
-class CityCareHomeScreen extends StatelessWidget {
-  const CityCareHomeScreen({super.key});
+class MainShell extends StatefulWidget {
+  const MainShell({super.key});
 
-  void _openTracking(BuildContext context, {int initialTab = 0}) {
-    Navigator.push(
-      context,
-      MaterialPageRoute(
-        builder: (_) => TrackingAndNotificationsScreen(initialTab: initialTab),
-      ),
-    );
+  @override
+  State<MainShell> createState() => _MainShellState();
+}
+
+class _MainShellState extends State<MainShell> {
+  @override
+  void initState() {
+    super.initState();
+    CityCareStore.instance.startPolling();
+  }
+
+  @override
+  void dispose() {
+    CityCareStore.instance.stopPolling();
+    super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      backgroundColor: Colors.white,
-      body: SafeArea(
-        child: Column(
-          children: [
-            const Spacer(flex: 2),
-            Stack(
-              alignment: Alignment.center,
-              children: [
-                const Icon(Icons.location_on_outlined, size: 120, color: kNavy),
-                const Positioned(
-                  top: 30,
-                  child: Icon(Icons.location_city, size: 40, color: kNavy),
-                ),
-                Positioned(
-                  right: 0,
-                  bottom: 12,
-                  child: Container(
-                    padding: const EdgeInsets.all(4),
-                    decoration: const BoxDecoration(
-                      color: kGreen,
-                      shape: BoxShape.circle,
-                    ),
-                    child: const Icon(Icons.check, size: 20, color: kNavy),
-                  ),
-                ),
+    return ValueListenableBuilder<int>(
+      valueListenable: shellTab,
+      builder: (_, index, __) {
+        return Scaffold(
+          backgroundColor: Colors.white,
+          body: SafeArea(
+            child: IndexedStack(
+              index: index,
+              sizing: StackFit.expand,
+              children: const [
+                HomeTab(),
+                NearbyScreen(),
+                TrackScreen(),
+                ProfileScreen(),
               ],
             ),
-            RichText(
-              text: const TextSpan(
-                style: TextStyle(fontSize: 36, fontWeight: FontWeight.w800),
-                children: [
-                  TextSpan(text: 'City', style: TextStyle(color: kNavy)),
-                  TextSpan(text: 'Care', style: TextStyle(color: kGreen)),
-                ],
-              ),
-            ),
-            Container(height: 3, width: 150, color: kGreen),
-            const SizedBox(height: 16),
-            const Text(
-              "Let's improve\nlife together in Kocasinan.",
-              textAlign: TextAlign.center,
-              style: TextStyle(fontSize: 15, color: kNavy),
-            ),
-            const SizedBox(height: 16),
-            const PointsCard(),
-            const Spacer(),
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 24),
-              child: Column(
-                children: [
-                  _OutlinedButton(
-                    icon: Icons.bolt,
-                    label: 'Snap & Send (3 Steps)',
-                    borderColor: kGreen,
-                    onTap: () => Navigator.push(
-                      context,
-                      MaterialPageRoute(
-                        builder: (_) => const SnapSendFlowScreen(),
-                      ),
-                    ),
-                  ),
-                  const SizedBox(height: 12),
-                  ValueListenableBuilder<List<ReportTicket>>(
-                    valueListenable: CityCareStore.instance.tickets,
-                    builder: (_, list, __) {
-                      final activeCount = list
-                          .where((t) => t.stage != TrackingStage.completed)
-                          .length;
-                      return _OutlinedButton(
-                        icon: Icons.local_shipping_outlined,
-                        label: activeCount > 0
-                            ? 'Live Tracking ($activeCount active)'
-                            : 'Live Tracking & Updates',
-                        borderColor: kNavy,
-                        onTap: () => _openTracking(context, initialTab: 0),
-                      );
-                    },
-                  ),
-                ],
-              ),
-            ),
-            const Spacer(),
-            const Divider(thickness: 2, color: kNavy, height: 2),
-            Padding(
-              padding: const EdgeInsets.symmetric(vertical: 10, horizontal: 20),
-              child: Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                children: [
-                  const _NavIcon(Icons.home_outlined, active: true),
-                  ValueListenableBuilder<List<PushNotificationItem>>(
-                    valueListenable: CityCareStore.instance.notifications,
-                    builder: (_, items, __) {
-                      final unread = items.where((n) => n.unread).length;
-                      return _NavIcon(
-                        Icons.notifications_none,
-                        badgeCount: unread,
-                        onTap: () => _openTracking(context, initialTab: 1),
-                      );
-                    },
-                  ),
-                  _NavIcon(
-                    Icons.local_shipping_outlined,
-                    onTap: () => _openTracking(context, initialTab: 0),
-                  ),
-                ],
-              ),
-            ),
-          ],
-        ),
-      ),
+          ),
+          bottomNavigationBar: _BottomBar(index: index),
+        );
+      },
     );
   }
 }
 
-class _OutlinedButton extends StatelessWidget {
-  final IconData icon;
-  final String label;
-  final Color borderColor;
-  final VoidCallback onTap;
-
-  const _OutlinedButton({
-    required this.icon,
-    required this.label,
-    required this.borderColor,
-    required this.onTap,
-  });
+class _BottomBar extends StatelessWidget {
+  final int index;
+  const _BottomBar({required this.index});
 
   @override
   Widget build(BuildContext context) {
-    return SizedBox(
-      width: double.infinity,
-      height: 48,
-      child: OutlinedButton.icon(
-        onPressed: onTap,
-        icon: Icon(icon, color: kNavy),
-        label: Text(
-          label,
-          style: const TextStyle(
-            color: kNavy,
-            fontSize: 15,
-            fontWeight: FontWeight.w600,
+    return Container(
+      decoration: const BoxDecoration(
+        color: Colors.white,
+        border: Border(top: BorderSide(color: kNavy, width: 2)),
+      ),
+      child: SafeArea(
+        top: false,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(vertical: 6, horizontal: 8),
+          child: Row(
+            mainAxisAlignment: MainAxisAlignment.spaceAround,
+            children: [
+              _NavItem(
+                  icon: Icons.home_outlined,
+                  label: 'Home',
+                  selected: index == 0,
+                  onTap: () => shellTab.value = 0),
+              _NavItem(
+                  icon: Icons.location_on_outlined,
+                  label: 'Nearby',
+                  selected: index == 1,
+                  onTap: () => shellTab.value = 1),
+              ValueListenableBuilder<List<PushNotificationItem>>(
+                valueListenable: CityCareStore.instance.notifications,
+                builder: (_, items, __) => _NavItem(
+                  icon: Icons.format_list_bulleted,
+                  label: 'Track',
+                  selected: index == 2,
+                  badge: items.where((n) => n.unread).length,
+                  onTap: () => shellTab.value = 2,
+                ),
+              ),
+              _NavItem(
+                  icon: Icons.person_outline,
+                  label: 'Profile',
+                  selected: index == 3,
+                  onTap: () => shellTab.value = 3),
+            ],
           ),
-        ),
-        style: OutlinedButton.styleFrom(
-          side: BorderSide(color: borderColor, width: 1.5),
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
         ),
       ),
     );
   }
 }
 
-class _NavIcon extends StatelessWidget {
+class _NavItem extends StatelessWidget {
   final IconData icon;
-  final bool active;
-  final int badgeCount;
-  final VoidCallback? onTap;
+  final String label;
+  final bool selected;
+  final int badge;
+  final VoidCallback onTap;
 
-  const _NavIcon(
-    this.icon, {
-    this.active = false,
-    this.badgeCount = 0,
-    this.onTap,
+  const _NavItem({
+    required this.icon,
+    required this.label,
+    required this.selected,
+    required this.onTap,
+    this.badge = 0,
   });
 
   @override
   Widget build(BuildContext context) {
     return InkWell(
       onTap: onTap,
-      borderRadius: BorderRadius.circular(12),
+      borderRadius: BorderRadius.circular(16),
       child: Stack(
         clipBehavior: Clip.none,
         children: [
           Container(
-            width: 56,
-            height: 44,
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
             decoration: BoxDecoration(
-              color: active ? kGreenLight : Colors.white,
-              border: Border.all(color: kNavy, width: 1.5),
-              borderRadius: BorderRadius.circular(12),
+              color: selected ? kGreenLight : Colors.transparent,
+              borderRadius: BorderRadius.circular(16),
             ),
-            child: Icon(icon, color: kNavy),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(icon, color: kNavy, size: 24),
+                Text(label,
+                    style: TextStyle(
+                        color: kNavy,
+                        fontSize: 11,
+                        fontWeight:
+                            selected ? FontWeight.w700 : FontWeight.w500)),
+              ],
+            ),
           ),
-          if (badgeCount > 0)
+          if (badge > 0)
             Positioned(
-              right: -4,
-              top: -4,
+              right: 4,
+              top: -2,
               child: Container(
-                padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 2),
+                padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
                 decoration: BoxDecoration(
-                  color: Colors.redAccent,
-                  borderRadius: BorderRadius.circular(10),
-                ),
-                child: Text(
-                  '$badgeCount',
-                  style: const TextStyle(
-                    color: Colors.white,
-                    fontSize: 10,
-                    fontWeight: FontWeight.bold,
-                  ),
-                ),
+                    color: Colors.redAccent,
+                    borderRadius: BorderRadius.circular(10)),
+                child: Text('$badge',
+                    style: const TextStyle(
+                        color: Colors.white,
+                        fontSize: 10,
+                        fontWeight: FontWeight.bold)),
               ),
             ),
         ],
@@ -512,7 +229,242 @@ class _NavIcon extends StatelessWidget {
 }
 
 // ======================================================
-// 2) 3-STEP "SNAP - MARK - SEND" FLOW (ZERO-FORM)
+// HOME
+// ======================================================
+class HomeTab extends StatelessWidget {
+  const HomeTab({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(
+      children: [
+        const Spacer(flex: 2),
+        Stack(
+          alignment: Alignment.center,
+          children: [
+            const Icon(Icons.location_on_outlined, size: 120, color: kNavy),
+            const Positioned(
+              top: 30,
+              child: Icon(Icons.location_city, size: 40, color: kNavy),
+            ),
+            Positioned(
+              right: 0,
+              bottom: 12,
+              child: Container(
+                padding: const EdgeInsets.all(4),
+                decoration:
+                    const BoxDecoration(color: kGreen, shape: BoxShape.circle),
+                child: const Icon(Icons.check, size: 20, color: kNavy),
+              ),
+            ),
+          ],
+        ),
+        RichText(
+          text: const TextSpan(
+            style: TextStyle(fontSize: 36, fontWeight: FontWeight.w800),
+            children: [
+              TextSpan(text: 'City', style: TextStyle(color: kNavy)),
+              TextSpan(text: 'Care', style: TextStyle(color: kGreen)),
+            ],
+          ),
+        ),
+        Container(height: 3, width: 150, color: kGreen),
+        const SizedBox(height: 16),
+        const Text(
+          "Let's improve\nlife together in Kocasinan.",
+          textAlign: TextAlign.center,
+          style: TextStyle(fontSize: 15, color: kNavy),
+        ),
+        const SizedBox(height: 16),
+        const PointsCard(),
+        const Spacer(),
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 24),
+          child: Column(
+            children: [
+              NavyOutlinedButton(
+                icon: Icons.bolt,
+                label: 'Snap & Send (3 Steps)',
+                borderColor: kGreen,
+                onTap: () => Navigator.push(
+                  context,
+                  MaterialPageRoute(
+                      builder: (_) => const SnapSendFlowScreen()),
+                ),
+              ),
+              const SizedBox(height: 12),
+              ValueListenableBuilder<List<ReportTicket>>(
+                valueListenable: CityCareStore.instance.tickets,
+                builder: (_, list, __) {
+                  final active = list.where((t) => !t.resolved).length;
+                  return NavyOutlinedButton(
+                    icon: Icons.local_shipping_outlined,
+                    label: active > 0
+                        ? 'Live Tracking ($active active)'
+                        : 'Live Tracking & Updates',
+                    onTap: () => shellTab.value = 2,
+                  );
+                },
+              ),
+            ],
+          ),
+        ),
+        const Spacer(),
+      ],
+    );
+  }
+}
+
+class PointsCard extends StatelessWidget {
+  const PointsCard({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    return ValueListenableBuilder<PointsInfo?>(
+      valueListenable: pointsNotifier,
+      builder: (context, info, _) {
+        final points = info?.points ?? 0;
+        final level = info?.level ?? 1;
+        final reports = info?.reports ?? 0;
+        final progress = info?.progress ?? 0.0;
+        final nextLevel = info?.nextLevel;
+        final toNext = info?.pointsToNext ?? 20;
+
+        return InkWell(
+          onTap: () => shellTab.value = 3,
+          borderRadius: BorderRadius.circular(16),
+          child: Container(
+            margin: const EdgeInsets.symmetric(horizontal: 24),
+            padding: const EdgeInsets.all(14),
+            decoration: BoxDecoration(
+              color: kGreenLight,
+              borderRadius: BorderRadius.circular(16),
+              border: Border.all(color: kGreen, width: 1.5),
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    const Icon(Icons.stars_rounded, color: kNavy),
+                    const SizedBox(width: 8),
+                    const Text('Your contribution',
+                        style: TextStyle(
+                            color: kNavy, fontWeight: FontWeight.w600)),
+                    const Spacer(),
+                    Text('$points pts',
+                        style: const TextStyle(
+                            color: kNavy,
+                            fontSize: 20,
+                            fontWeight: FontWeight.w800)),
+                  ],
+                ),
+                const SizedBox(height: 8),
+                ClipRRect(
+                  borderRadius: BorderRadius.circular(6),
+                  child: LinearProgressIndicator(
+                    value: progress,
+                    minHeight: 8,
+                    color: kGreen,
+                    backgroundColor: Colors.white,
+                  ),
+                ),
+                const SizedBox(height: 6),
+                Text(
+                  nextLevel == null && info != null
+                      ? 'Level $level  •  $reports reports  •  Top level!'
+                      : 'Level $level  •  $reports reports  •  $toNext pts to Level ${nextLevel ?? 2}',
+                  style: const TextStyle(color: kNavy, fontSize: 12),
+                ),
+              ],
+            ),
+          ),
+        );
+      },
+    );
+  }
+}
+
+// ======================================================
+// SAFETY NOTICE (fotoğraf çekmeden önce, bir kez)
+// ======================================================
+Future<bool> ensureSafetyNotice(BuildContext context) async {
+  final prefs = await SharedPreferences.getInstance();
+  if (prefs.getBool('safety_ack') == true) return true;
+  if (!context.mounted) return false;
+
+  final accepted = await showDialog<bool>(
+    context: context,
+    barrierDismissible: false,
+    builder: (ctx) => AlertDialog(
+      backgroundColor: Colors.white,
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
+      title: const Row(
+        children: [
+          Icon(Icons.health_and_safety_outlined, color: kNavy),
+          SizedBox(width: 8),
+          Expanded(
+            child: Text('Before you take a photo',
+                style: TextStyle(
+                    color: kNavy, fontSize: 17, fontWeight: FontWeight.w700)),
+          ),
+        ],
+      ),
+      content: const Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          _SafetyLine(Icons.social_distance_outlined,
+              'Stay at a safe distance from the problem.'),
+          _SafetyLine(Icons.emergency_outlined,
+              'CityCare is not an emergency service. In an emergency call 112.'),
+          _SafetyLine(Icons.no_photography_outlined,
+              'Avoid faces and vehicle plates in your photo.'),
+        ],
+      ),
+      actions: [
+        SizedBox(
+          width: double.infinity,
+          child: GreenButton(
+              label: 'Got it', onTap: () => Navigator.pop(ctx, true)),
+        ),
+      ],
+    ),
+  );
+
+  if (accepted == true) {
+    await prefs.setBool('safety_ack', true);
+    return true;
+  }
+  return false;
+}
+
+class _SafetyLine extends StatelessWidget {
+  final IconData icon;
+  final String text;
+  const _SafetyLine(this.icon, this.text);
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 10),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Icon(icon, size: 20, color: kNavy),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Text(text,
+                style: const TextStyle(color: kNavy, fontSize: 13.5)),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+// ======================================================
+// SNAP - MARK - SEND
 // ======================================================
 class SnapSendFlowScreen extends StatefulWidget {
   const SnapSendFlowScreen({super.key});
@@ -537,7 +489,7 @@ class _SnapSendFlowScreenState extends State<SnapSendFlowScreen> {
   @override
   void initState() {
     super.initState();
-    _detectLocationSilently();
+    _detectLocation();
   }
 
   @override
@@ -547,130 +499,135 @@ class _SnapSendFlowScreenState extends State<SnapSendFlowScreen> {
     super.dispose();
   }
 
-  Future<void> _detectLocationSilently() async {
+  void _snack(String msg) {
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(SnackBar(content: Text(msg)));
+  }
+
+  bool _insidePilotArea(LatLng p) =>
+      Distance().distance(p, kDefaultCenter) <= kPilotRadiusKm * 1000;
+
+  Future<void> _detectLocation() async {
     setState(() => _locating = true);
     try {
       final enabled = await Geolocator.isLocationServiceEnabled();
-      if (!enabled) return;
-
+      if (!enabled) {
+        if (mounted) _snack('Location is off. Tap the map to mark the spot.');
+        return;
+      }
       var perm = await Geolocator.checkPermission();
       if (perm == LocationPermission.denied) {
         perm = await Geolocator.requestPermission();
       }
       if (perm == LocationPermission.denied ||
           perm == LocationPermission.deniedForever) {
+        if (mounted) {
+          _snack('Location permission denied. Tap the map to mark the spot.');
+        }
         return;
       }
-
       final pos = await Geolocator.getCurrentPosition(
-        locationSettings: const LocationSettings(
-          accuracy: LocationAccuracy.high,
-        ),
+        locationSettings:
+            const LocationSettings(accuracy: LocationAccuracy.high),
       );
       if (!mounted) return;
       final pt = LatLng(pos.latitude, pos.longitude);
+      if (!_insidePilotArea(pt)) {
+        _snack(
+            'You are outside the Kocasinan pilot area. Tap the map to choose a spot.');
+        return;
+      }
       setState(() {
         _location = pt;
         _locationConfirmed = true;
       });
       _mapController.move(pt, 16.5);
     } catch (_) {
-      // Default Kocasinan center remains selectable on the map.
+      // Harita varsayılan merkezde kalır, kullanıcı dokunarak seçebilir.
     } finally {
       if (mounted) setState(() => _locating = false);
     }
   }
 
   Future<void> _capturePhoto(ImageSource source) async {
+    if (!await ensureSafetyNotice(context)) return;
     try {
-      final picked = await _picker.pickImage(
-        source: source,
-        imageQuality: 80,
-      );
-      if (picked != null && mounted) {
-        setState(() {
-          _photo = picked;
-          _locationConfirmed = true;
-        });
-      }
+      final picked = await _picker.pickImage(source: source, imageQuality: 80);
+      if (picked != null && mounted) setState(() => _photo = picked);
     } catch (_) {
-      if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Could not open camera or gallery.')),
-      );
+      if (mounted) _snack('Could not open camera or gallery.');
     }
   }
 
   Future<void> _oneTapSend() async {
     if (_selectedCategoryIndex == null) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Step 2: Please select a category.')),
-      );
+      _snack('Step 2: Please select a category.');
+      return;
+    }
+    if (!_locationConfirmed) {
+      _snack('Step 3: Tap the map to confirm the location.');
+      return;
+    }
+    if (!_insidePilotArea(_location)) {
+      _snack('CityCare currently works in Kocasinan only. Move the pin there.');
       return;
     }
 
     final problem = problemTypes[_selectedCategoryIndex!];
     setState(() => _sending = true);
 
-    int earnedPts = 0;
-    String statusTag = 'new';
-    String bannerTitle = 'Request Received';
-    String bannerBody =
-        '${problem.title.replaceAll('\n', ' ')} submitted. Track progress live anytime.';
-
     try {
-      final SubmitResult res = await ApiService.submitReport(
-        problem: problem.title.replaceAll('\n', ' '),
+      final res = await ApiService.submitReport(
+        problem: problem.oneLine,
         lat: _location.latitude,
         lng: _location.longitude,
         description: _quickNoteController.text.trim(),
         hasPhoto: _photo != null,
       );
-      earnedPts = res.pointsEarned;
-      statusTag = res.status;
-      bannerTitle = '${res.message} (+$earnedPts pts)';
-    } catch (_) {
-      bannerTitle = 'Saved to Local Tracking';
-      bannerBody = 'Server unreachable, but your live tracking ticket is active.';
-    }
+      if (!mounted) return;
 
-    if (!mounted) return;
+      if (!res.ok) {
+        _snack(res.message);
+        return;
+      }
 
-    final ticketId =
-        'CC-${1050 + CityCareStore.instance.tickets.value.length}';
-    final ticket = ReportTicket(
-      id: ticketId,
-      problem: problem,
-      location: _location,
-      photoPath: _photo?.path,
-      note: _quickNoteController.text.trim(),
-      createdAt: DateTime.now(),
-      pointsEarned: earnedPts,
-      statusTag: statusTag,
-      stage: TrackingStage.received,
-    );
+      final store = CityCareStore.instance;
+      if (res.status == 'new' && _photo != null) {
+        store.localPhotos[res.reportId] = _photo!.path;
+      }
+      store.addNotification(
+        ticketId: res.reportId,
+        title: res.status == 'new'
+            ? 'Forwarded to Unit • ${res.reportId}'
+            : 'Confirmation added • ${res.reportId}',
+        body: '${problem.oneLine} → ${res.message}',
+      );
+      await store.refresh();
+      if (!mounted) return;
 
-    CityCareStore.instance.addTicket(ticket);
-    setState(() => _sending = false);
-
-    final nav = Navigator.of(context);
-    final rootContext = nav.context;
-
-    nav.popUntil((route) => route.isFirst);
-
-    showLivePushBanner(
-      rootContext,
-      title: '$bannerTitle • $ticketId',
-      body: bannerBody,
-      onOpenTracking: () {
-        Navigator.push(
+      final nav = Navigator.of(context);
+      if (res.status == 'duplicate') {
+        nav.pushReplacement(MaterialPageRoute(
+            builder: (_) => DuplicateResultScreen(result: res)));
+      } else {
+        final rootContext = nav.context;
+        nav.popUntil((r) => r.isFirst);
+        shellTab.value = 2;
+        showLivePushBanner(
           rootContext,
-          MaterialPageRoute(
-            builder: (_) => const TrackingAndNotificationsScreen(initialTab: 0),
-          ),
+          title: 'Request Received • ${res.reportId}',
+          body: res.message,
+          onTrack: () => shellTab.value = 2,
         );
-      },
-    );
+      }
+    } catch (_) {
+      if (mounted) {
+        _snack('Could not reach the server. Check that n8n is running.');
+      }
+    } finally {
+      if (mounted) setState(() => _sending = false);
+    }
   }
 
   @override
@@ -683,7 +640,7 @@ class _SnapSendFlowScreenState extends State<SnapSendFlowScreen> {
         backgroundColor: Colors.white,
         elevation: 0,
         iconTheme: const IconThemeData(color: kNavy),
-        title: const _TitleChip('Snap • Mark • Send'),
+        title: const TitleChip('Snap • Mark • Send'),
         centerTitle: true,
       ),
       body: SingleChildScrollView(
@@ -691,12 +648,10 @@ class _SnapSendFlowScreenState extends State<SnapSendFlowScreen> {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            // ---------- STEP 1: SNAP ----------
             _StepHeader(
-              step: '1',
-              title: 'Snap (Take or Pick Photo)',
-              done: _photo != null,
-            ),
+                step: '1',
+                title: 'Snap (Take or Pick Photo)',
+                done: _photo != null),
             const SizedBox(height: 8),
             _PhotoSnapBox(
               photoPath: _photo?.path,
@@ -705,13 +660,10 @@ class _SnapSendFlowScreenState extends State<SnapSendFlowScreen> {
               onClear: () => setState(() => _photo = null),
             ),
             const SizedBox(height: 18),
-
-            // ---------- STEP 2: MARK (ICON CATEGORY) ----------
             _StepHeader(
-              step: '2',
-              title: 'Mark (Issue Category)',
-              done: _selectedCategoryIndex != null,
-            ),
+                step: '2',
+                title: 'Mark (Issue Category)',
+                done: _selectedCategoryIndex != null),
             const SizedBox(height: 8),
             GridView.builder(
               shrinkWrap: true,
@@ -734,9 +686,7 @@ class _SnapSendFlowScreenState extends State<SnapSendFlowScreen> {
                     decoration: BoxDecoration(
                       color: selected ? kGreen : Colors.white,
                       border: Border.all(
-                        color: kNavy,
-                        width: selected ? 2 : 1.3,
-                      ),
+                          color: kNavy, width: selected ? 2 : 1.3),
                       borderRadius: BorderRadius.circular(14),
                     ),
                     child: Row(
@@ -744,21 +694,15 @@ class _SnapSendFlowScreenState extends State<SnapSendFlowScreen> {
                         Icon(item.icon, size: 28, color: kNavy),
                         const SizedBox(width: 8),
                         Expanded(
-                          child: Text(
-                            item.title.replaceAll('\n', ' '),
-                            style: const TextStyle(
-                              color: kNavy,
-                              fontSize: 12.5,
-                              fontWeight: FontWeight.w600,
-                            ),
-                          ),
+                          child: Text(item.oneLine,
+                              style: const TextStyle(
+                                  color: kNavy,
+                                  fontSize: 12.5,
+                                  fontWeight: FontWeight.w600)),
                         ),
                         if (selected)
-                          const Icon(
-                            Icons.check_circle,
-                            size: 18,
-                            color: kNavy,
-                          ),
+                          const Icon(Icons.check_circle,
+                              size: 18, color: kNavy),
                       ],
                     ),
                   ),
@@ -766,13 +710,10 @@ class _SnapSendFlowScreenState extends State<SnapSendFlowScreen> {
               },
             ),
             const SizedBox(height: 18),
-
-            // ---------- STEP 3: PIN LOCATION & ONE-TAP SEND ----------
             _StepHeader(
-              step: '3',
-              title: 'Pin Location & One-Tap Send',
-              done: _locationConfirmed,
-            ),
+                step: '3',
+                title: 'Pin Location & One-Tap Send',
+                done: _locationConfirmed),
             const SizedBox(height: 8),
             Container(
               height: 165,
@@ -807,11 +748,11 @@ class _SnapSendFlowScreenState extends State<SnapSendFlowScreen> {
                               width: 40,
                               height: 40,
                               alignment: Alignment.topCenter,
-                              child: const Icon(
-                                Icons.location_on,
-                                size: 40,
-                                color: Colors.redAccent,
-                              ),
+                              child: Icon(Icons.location_on,
+                                  size: 40,
+                                  color: _locationConfirmed
+                                      ? Colors.redAccent
+                                      : Colors.grey),
                             ),
                           ],
                         ),
@@ -823,20 +764,15 @@ class _SnapSendFlowScreenState extends State<SnapSendFlowScreen> {
                       child: FloatingActionButton.small(
                         heroTag: 'zeroFormGps',
                         backgroundColor: Colors.white,
-                        onPressed: _locating ? null : _detectLocationSilently,
+                        onPressed: _locating ? null : _detectLocation,
                         child: _locating
                             ? const SizedBox(
                                 width: 16,
                                 height: 16,
-                                child: CircularProgressIndicator(
-                                  strokeWidth: 2,
-                                ),
-                              )
-                            : const Icon(
-                                Icons.my_location,
-                                color: kNavy,
-                                size: 18,
-                              ),
+                                child:
+                                    CircularProgressIndicator(strokeWidth: 2))
+                            : const Icon(Icons.my_location,
+                                color: kNavy, size: 18),
                       ),
                     ),
                   ],
@@ -848,14 +784,18 @@ class _SnapSendFlowScreenState extends State<SnapSendFlowScreen> {
               mainAxisAlignment: MainAxisAlignment.spaceBetween,
               children: [
                 Text(
-                  '${_location.latitude.toStringAsFixed(4)}, ${_location.longitude.toStringAsFixed(4)}',
+                  _locationConfirmed
+                      ? '${_location.latitude.toStringAsFixed(4)}, ${_location.longitude.toStringAsFixed(4)}'
+                      : 'Tap the map to confirm location',
                   style: const TextStyle(color: kMuted, fontSize: 11.5),
                 ),
                 TextButton.icon(
                   onPressed: () =>
                       setState(() => _showOptionalNote = !_showOptionalNote),
                   icon: Icon(
-                    _showOptionalNote ? Icons.remove : Icons.add_comment_outlined,
+                    _showOptionalNote
+                        ? Icons.remove
+                        : Icons.add_comment_outlined,
                     size: 15,
                     color: kNavy,
                   ),
@@ -870,19 +810,19 @@ class _SnapSendFlowScreenState extends State<SnapSendFlowScreen> {
               TextField(
                 controller: _quickNoteController,
                 maxLines: 2,
+                maxLength: 500,
                 decoration: InputDecoration(
                   hintText: 'Optional one-line note...',
                   isDense: true,
                   contentPadding: const EdgeInsets.all(10),
                   border: OutlineInputBorder(
-                    borderRadius: BorderRadius.circular(10),
-                  ),
+                      borderRadius: BorderRadius.circular(10)),
                 ),
               ),
               const SizedBox(height: 12),
             ],
             const SizedBox(height: 8),
-            _GreenButton(
+            GreenButton(
               label: _sending ? 'Sending...' : 'One-Tap Send  ✓',
               onTap: canSend ? _oneTapSend : null,
             ),
@@ -897,12 +837,8 @@ class _StepHeader extends StatelessWidget {
   final String step;
   final String title;
   final bool done;
-
-  const _StepHeader({
-    required this.step,
-    required this.title,
-    required this.done,
-  });
+  const _StepHeader(
+      {required this.step, required this.title, required this.done});
 
   @override
   Widget build(BuildContext context) {
@@ -911,24 +847,16 @@ class _StepHeader extends StatelessWidget {
         CircleAvatar(
           radius: 13,
           backgroundColor: done ? kGreen : kNavy,
-          child: Text(
-            step,
-            style: TextStyle(
-              color: done ? kNavy : Colors.white,
-              fontSize: 12,
-              fontWeight: FontWeight.bold,
-            ),
-          ),
+          child: Text(step,
+              style: TextStyle(
+                  color: done ? kNavy : Colors.white,
+                  fontSize: 12,
+                  fontWeight: FontWeight.bold)),
         ),
         const SizedBox(width: 8),
-        Text(
-          title,
-          style: const TextStyle(
-            color: kNavy,
-            fontSize: 15,
-            fontWeight: FontWeight.w700,
-          ),
-        ),
+        Text(title,
+            style: const TextStyle(
+                color: kNavy, fontSize: 15, fontWeight: FontWeight.w700)),
       ],
     );
   }
@@ -954,12 +882,8 @@ class _PhotoSnapBox extends StatelessWidget {
         children: [
           ClipRRect(
             borderRadius: BorderRadius.circular(14),
-            child: Image.file(
-              File(photoPath!),
-              height: 145,
-              width: double.infinity,
-              fit: BoxFit.cover,
-            ),
+            child: Image.file(File(photoPath!),
+                height: 145, width: double.infinity, fit: BoxFit.cover),
           ),
           Positioned(
             right: 8,
@@ -976,25 +900,22 @@ class _PhotoSnapBox extends StatelessWidget {
         ],
       );
     }
-
     return Row(
       children: [
         Expanded(
           child: _SnapActionCard(
-            icon: Icons.camera_alt,
-            label: 'Take Photo',
-            highlighted: true,
-            onTap: onCamera,
-          ),
+              icon: Icons.camera_alt,
+              label: 'Take Photo',
+              highlighted: true,
+              onTap: onCamera),
         ),
         const SizedBox(width: 10),
         Expanded(
           child: _SnapActionCard(
-            icon: Icons.photo_library_outlined,
-            label: 'Choose from Gallery',
-            highlighted: false,
-            onTap: onGallery,
-          ),
+              icon: Icons.photo_library_outlined,
+              label: 'Choose from Gallery',
+              highlighted: false,
+              onTap: onGallery),
         ),
       ],
     );
@@ -1031,14 +952,9 @@ class _SnapActionCard extends StatelessWidget {
           children: [
             Icon(icon, size: 26, color: kNavy),
             const SizedBox(height: 4),
-            Text(
-              label,
-              style: const TextStyle(
-                color: kNavy,
-                fontSize: 13,
-                fontWeight: FontWeight.w600,
-              ),
-            ),
+            Text(label,
+                style: const TextStyle(
+                    color: kNavy, fontSize: 13, fontWeight: FontWeight.w600)),
           ],
         ),
       ),
@@ -1047,353 +963,296 @@ class _SnapActionCard extends StatelessWidget {
 }
 
 // ======================================================
-// 3) PARCEL TRACKING MODEL: LIVE STATUS BAR & NOTIFICATIONS
+// DUPLICATE RESULT ("Already being handled")
 // ======================================================
-class TrackingAndNotificationsScreen extends StatefulWidget {
-  final int initialTab;
-  const TrackingAndNotificationsScreen({super.key, this.initialTab = 0});
+class DuplicateResultScreen extends StatelessWidget {
+  final SubmitResult result;
+  const DuplicateResultScreen({super.key, required this.result});
 
   @override
-  State<TrackingAndNotificationsScreen> createState() =>
-      _TrackingAndNotificationsScreenState();
+  Widget build(BuildContext context) {
+    final r = result.report;
+    return Scaffold(
+      backgroundColor: Colors.white,
+      body: SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.all(20),
+          child: Column(
+            children: [
+              const Align(
+                alignment: Alignment.centerLeft,
+                child: TitleChip('Already reported'),
+              ),
+              const Spacer(),
+              const Icon(Icons.groups_outlined, size: 72, color: kNavy),
+              const SizedBox(height: 12),
+              const Text('Already being handled',
+                  style: TextStyle(
+                      color: kNavy, fontSize: 22, fontWeight: FontWeight.w800)),
+              const SizedBox(height: 8),
+              Text(result.message,
+                  textAlign: TextAlign.center,
+                  style: const TextStyle(color: kNavy, fontSize: 14)),
+              const SizedBox(height: 18),
+              if (r != null)
+                InkWell(
+                  onTap: () => Navigator.push(
+                    context,
+                    MaterialPageRoute(
+                        builder: (_) => ReportDetailScreen(ticket: r)),
+                  ),
+                  borderRadius: BorderRadius.circular(14),
+                  child: Container(
+                    padding: const EdgeInsets.all(14),
+                    decoration: BoxDecoration(
+                      border: Border.all(color: kNavy, width: 1.4),
+                      borderRadius: BorderRadius.circular(14),
+                    ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Row(
+                          children: [
+                            Icon(r.problem.icon, color: kNavy),
+                            const SizedBox(width: 8),
+                            Expanded(
+                              child: Text('${r.id} • ${r.problem.oneLine}',
+                                  style: const TextStyle(
+                                      color: kNavy,
+                                      fontWeight: FontWeight.w700)),
+                            ),
+                            const Icon(Icons.chevron_right, color: kNavy),
+                          ],
+                        ),
+                        const SizedBox(height: 8),
+                        Row(
+                          children: [
+                            StageDot(stage: r.stage, reached: true, size: 22),
+                            const SizedBox(width: 8),
+                            Text(r.stage.label,
+                                style: const TextStyle(
+                                    color: kNavy, fontSize: 13)),
+                          ],
+                        ),
+                        const SizedBox(height: 6),
+                        Text('${r.confirmations + 1} confirmations',
+                            style:
+                                const TextStyle(color: kMuted, fontSize: 12)),
+                      ],
+                    ),
+                  ),
+                ),
+              if (result.pointsEarned > 0) ...[
+                const SizedBox(height: 14),
+                Container(
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
+                  decoration: BoxDecoration(
+                    color: kGreenLight,
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                  child: Text('+${result.pointsEarned} pts for confirming',
+                      style: const TextStyle(
+                          color: kNavy, fontWeight: FontWeight.w700)),
+                ),
+              ],
+              const Spacer(),
+              GreenButton(
+                label: 'Track my reports',
+                onTap: () {
+                  Navigator.popUntil(context, (route) => route.isFirst);
+                  shellTab.value = 2;
+                },
+              ),
+              const SizedBox(height: 10),
+              NavyOutlinedButton(
+                label: 'Back to home',
+                onTap: () {
+                  Navigator.popUntil(context, (route) => route.isFirst);
+                  shellTab.value = 0;
+                },
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
 }
 
-class _TrackingAndNotificationsScreenState
-    extends State<TrackingAndNotificationsScreen>
+// ======================================================
+// TRACK: Parcel Tracker | Notifications
+// ======================================================
+class TrackScreen extends StatefulWidget {
+  const TrackScreen({super.key});
+
+  @override
+  State<TrackScreen> createState() => _TrackScreenState();
+}
+
+class _TrackScreenState extends State<TrackScreen>
     with SingleTickerProviderStateMixin {
-  late final TabController _tabController;
-  Timer? _autoProgressTimer;
-  bool _autoSimulating = false;
+  late final TabController _tabs;
 
   @override
   void initState() {
     super.initState();
-    _tabController = TabController(
-      length: 2,
-      vsync: this,
-      initialIndex: widget.initialTab,
-    );
-    if (widget.initialTab == 1) {
-      CityCareStore.instance.markAllRead();
-    }
-    _tabController.addListener(() {
-      if (_tabController.index == 1) {
-        CityCareStore.instance.markAllRead();
-      }
+    _tabs = TabController(length: 2, vsync: this);
+    _tabs.addListener(() {
+      if (_tabs.index == 1) CityCareStore.instance.markAllRead();
     });
   }
 
   @override
   void dispose() {
-    _autoProgressTimer?.cancel();
-    _tabController.dispose();
+    _tabs.dispose();
     super.dispose();
-  }
-
-  void _toggleAutoSimulation() {
-    if (_autoSimulating) {
-      _autoProgressTimer?.cancel();
-      setState(() => _autoSimulating = false);
-      return;
-    }
-
-    setState(() => _autoSimulating = true);
-    _autoProgressTimer = Timer.periodic(const Duration(seconds: 4), (timer) {
-      final active = CityCareStore.instance.tickets.value
-          .where((t) => t.stage.next != null)
-          .toList();
-
-      if (active.isEmpty) {
-        timer.cancel();
-        if (mounted) setState(() => _autoSimulating = false);
-        return;
-      }
-
-      final target = active.first;
-      CityCareStore.instance.advanceTicketStage(target.id);
-      if (mounted) {
-        showLivePushBanner(
-          context,
-          title: '${target.stage.label} • ${target.id}',
-          body: target.stage.detail,
-        );
-      }
-    });
   }
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      backgroundColor: Colors.white,
-      appBar: AppBar(
-        backgroundColor: Colors.white,
-        elevation: 0,
-        iconTheme: const IconThemeData(color: kNavy),
-        title: const _TitleChip('Live Tracking & Alerts'),
-        centerTitle: true,
-        actions: [
-          IconButton(
-            tooltip: _autoSimulating
-                ? 'Stop live stage simulation'
-                : 'Start live stage simulation',
-            onPressed: _toggleAutoSimulation,
-            icon: Icon(
-              _autoSimulating ? Icons.pause_circle : Icons.play_circle_outline,
-              color: _autoSimulating ? kGreen : kNavy,
-            ),
-          ),
-        ],
-        bottom: TabBar(
-          controller: _tabController,
+    return Column(
+      children: [
+        const PageHeader(title: 'Live Tracking & Alerts'),
+        ValueListenableBuilder<bool>(
+          valueListenable: CityCareStore.instance.online,
+          builder: (_, online, __) => online
+              ? const SizedBox.shrink()
+              : Container(
+                  width: double.infinity,
+                  color: const Color(0xFFFFF3D6),
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
+                  child: const Text(
+                    'Offline: showing the last known updates.',
+                    style: TextStyle(color: kNavy, fontSize: 12),
+                  ),
+                ),
+        ),
+        TabBar(
+          controller: _tabs,
           labelColor: kNavy,
           unselectedLabelColor: kMuted,
           indicatorColor: kGreen,
           indicatorWeight: 3,
           tabs: [
-            const Tab(text: 'Parcel Tracker (4 Stages)'),
+            const Tab(text: 'Parcel Tracker'),
             ValueListenableBuilder<List<PushNotificationItem>>(
               valueListenable: CityCareStore.instance.notifications,
               builder: (_, list, __) {
-                final count = list.where((n) => n.unread).length;
-                return Tab(
-                  text: count > 0 ? 'Notifications ($count)' : 'Notifications',
-                );
+                final c = list.where((n) => n.unread).length;
+                return Tab(text: c > 0 ? 'Notifications ($c)' : 'Notifications');
               },
             ),
           ],
         ),
-      ),
-      body: TabBarView(
-        controller: _tabController,
-        children: [
-          _LiveTrackingTab(
-            onAdvanceOne: (ticket) {
-              CityCareStore.instance.advanceTicketStage(ticket.id);
-              showLivePushBanner(
-                context,
-                title: '${ticket.stage.label} • ${ticket.id}',
-                body: ticket.stage.detail,
-              );
-            },
+        Expanded(
+          child: TabBarView(
+            controller: _tabs,
+            children: const [_TrackerTab(), _NotificationsTab()],
           ),
-          const _NotificationsTab(),
-        ],
-      ),
+        ),
+      ],
     );
   }
 }
 
-class _LiveTrackingTab extends StatelessWidget {
-  final ValueChanged<ReportTicket> onAdvanceOne;
-
-  const _LiveTrackingTab({required this.onAdvanceOne});
+class _TrackerTab extends StatelessWidget {
+  const _TrackerTab();
 
   @override
   Widget build(BuildContext context) {
     return ValueListenableBuilder<List<ReportTicket>>(
       valueListenable: CityCareStore.instance.tickets,
       builder: (_, tickets, __) {
-        if (tickets.isEmpty) {
-          return const Center(
-            child: Text(
-              'No active reports yet.',
-              style: TextStyle(color: kMuted),
-            ),
-          );
-        }
-
-        return ListView.separated(
-          padding: const EdgeInsets.all(16),
-          itemCount: tickets.length,
-          separatorBuilder: (_, __) => const SizedBox(height: 14),
-          itemBuilder: (_, idx) {
-            final t = tickets[idx];
-            return _CargoTrackingCard(
-              ticket: t,
-              onAdvance: t.stage.next == null ? null : () => onAdvanceOne(t),
-            );
-          },
+        return RefreshIndicator(
+          color: kGreen,
+          onRefresh: CityCareStore.instance.refresh,
+          child: tickets.isEmpty
+              ? ListView(
+                  children: [
+                    EmptyState(
+                      icon: Icons.inbox_outlined,
+                      chip: 'No reports yet',
+                      body:
+                          "You haven't created any reports. Tap below to report an issue in Kocasinan.",
+                      buttonLabel: 'Create a report',
+                      onButton: () => Navigator.push(
+                        context,
+                        MaterialPageRoute(
+                            builder: (_) => const SnapSendFlowScreen()),
+                      ),
+                    ),
+                  ],
+                )
+              : ListView.separated(
+                  padding: const EdgeInsets.all(16),
+                  physics: const AlwaysScrollableScrollPhysics(),
+                  itemCount: tickets.length,
+                  separatorBuilder: (_, __) => const SizedBox(height: 14),
+                  itemBuilder: (_, i) => _TrackingCard(ticket: tickets[i]),
+                ),
         );
       },
     );
   }
 }
 
-class _CargoTrackingCard extends StatelessWidget {
+class _TrackingCard extends StatelessWidget {
   final ReportTicket ticket;
-  final VoidCallback? onAdvance;
-
-  const _CargoTrackingCard({
-    required this.ticket,
-    required this.onAdvance,
-  });
+  const _TrackingCard({required this.ticket});
 
   @override
   Widget build(BuildContext context) {
-    final currentIndex = ticket.stage.index;
-    final stages = TrackingStage.values;
-
-    return Container(
-      padding: const EdgeInsets.all(14),
-      decoration: BoxDecoration(
-        color: Colors.white,
-        border: Border.all(color: kNavy, width: 1.4),
-        borderRadius: BorderRadius.circular(16),
+    final t = ticket;
+    return InkWell(
+      onTap: () => Navigator.push(
+        context,
+        MaterialPageRoute(builder: (_) => ReportDetailScreen(ticket: t)),
       ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            children: [
-              Container(
-                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-                decoration: BoxDecoration(
-                  color: kGreenLight,
-                  borderRadius: BorderRadius.circular(8),
-                ),
-                child: Text(
-                  ticket.id,
-                  style: const TextStyle(
-                    color: kNavy,
-                    fontWeight: FontWeight.w700,
-                    fontSize: 12,
-                  ),
-                ),
-              ),
-              const SizedBox(width: 8),
-              Expanded(
-                child: Text(
-                  ticket.problem.title.replaceAll('\n', ' '),
-                  style: const TextStyle(
-                    color: kNavy,
-                    fontWeight: FontWeight.w700,
-                    fontSize: 15,
-                  ),
-                ),
-              ),
-              Icon(ticket.problem.icon, color: kNavy, size: 22),
-            ],
-          ),
-          const SizedBox(height: 4),
-          Text(
-            ticket.pointsEarned > 0
-                ? '${ticket.problem.department}  •  +${ticket.pointsEarned} pts (${ticket.statusTag})'
-                : ticket.problem.department,
-            style: const TextStyle(color: kMuted, fontSize: 12),
-          ),
-          const SizedBox(height: 14),
-
-          // 4-Stage Parcel Progress Bar
-          Row(
-            children: List.generate(stages.length * 2 - 1, (i) {
-              if (i.isOdd) {
-                final connectorIndex = i ~/ 2;
-                final reached = connectorIndex < currentIndex;
-                return Expanded(
-                  child: Container(
-                    height: 3,
-                    color: reached ? kGreen : Colors.grey.shade300,
-                  ),
-                );
-              }
-
-              final stepIndex = i ~/ 2;
-              final completed = stepIndex <= currentIndex;
-              final isCurrent = stepIndex == currentIndex;
-
-              return Container(
-                width: 26,
-                height: 26,
-                decoration: BoxDecoration(
-                  color: completed ? kGreen : Colors.white,
-                  shape: BoxShape.circle,
-                  border: Border.all(
-                    color: completed ? kNavy : Colors.grey.shade400,
-                    width: isCurrent ? 2.2 : 1.4,
-                  ),
-                ),
-                child: Center(
-                  child: completed
-                      ? const Icon(Icons.check, size: 14, color: kNavy)
-                      : Text(
-                          '${stepIndex + 1}',
-                          style: TextStyle(
-                            fontSize: 11,
-                            color: Colors.grey.shade600,
-                            fontWeight: FontWeight.bold,
-                          ),
-                        ),
-                ),
-              );
-            }),
-          ),
-          const SizedBox(height: 8),
-
-          Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-            children: stages.map((st) {
-              final active = st.index <= currentIndex;
-              return Expanded(
-                child: Text(
-                  st.label,
-                  textAlign: TextAlign.center,
-                  maxLines: 2,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    fontSize: 10,
-                    color: active ? kNavy : kMuted,
-                    fontWeight: st.index == currentIndex
-                        ? FontWeight.w700
-                        : FontWeight.w400,
-                  ),
-                ),
-              );
-            }).toList(),
-          ),
-          const SizedBox(height: 12),
-
-          Container(
-            width: double.infinity,
-            padding: const EdgeInsets.all(10),
-            decoration: BoxDecoration(
-              color: const Color(0xFFF6F9F4),
-              borderRadius: BorderRadius.circular(10),
-            ),
-            child: Row(
+      borderRadius: BorderRadius.circular(16),
+      child: Container(
+        padding: const EdgeInsets.all(12),
+        decoration: BoxDecoration(
+          color: Colors.white,
+          border: Border.all(
+              color: kNavy, width: t.awaitingConfirmation ? 2 : 1.4),
+          borderRadius: BorderRadius.circular(16),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
               children: [
-                const Icon(Icons.info_outline, size: 18, color: kNavy),
-                const SizedBox(width: 8),
                 Expanded(
-                  child: Text(
-                    '${ticket.stage.label}: ${ticket.stage.detail}',
-                    style: const TextStyle(color: kNavy, fontSize: 12.5),
-                  ),
+                  child: Text('${t.id} • ${t.problem.oneLine}',
+                      style: const TextStyle(
+                          color: kNavy,
+                          fontWeight: FontWeight.w700,
+                          fontSize: 14.5)),
                 ),
+                if (t.isDemo) const DemoChip(),
+                const Icon(Icons.chevron_right, color: kNavy),
               ],
             ),
-          ),
-
-          if (onAdvance != null) ...[
-            const SizedBox(height: 10),
-            Align(
-              alignment: Alignment.centerRight,
-              child: OutlinedButton.icon(
-                onPressed: onAdvance,
-                icon: const Icon(Icons.fast_forward, size: 16, color: kNavy),
-                label: Text(
-                  'Next Stage: ${ticket.stage.next!.label}',
-                  style: const TextStyle(color: kNavy, fontSize: 12),
-                ),
-                style: OutlinedButton.styleFrom(
-                  side: const BorderSide(color: kNavy),
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(10),
-                  ),
-                ),
+            const SizedBox(height: 2),
+            Text(t.deptLabel,
+                style: const TextStyle(color: kMuted, fontSize: 12)),
+            const SizedBox(height: 8),
+            StageTimeline(ticket: t),
+            if (t.resolved) ...[
+              const SizedBox(height: 8),
+              const Row(
+                children: [
+                  Icon(Icons.verified_outlined, size: 18, color: kNavy),
+                  SizedBox(width: 6),
+                  Text('Resolved • confirmed by you',
+                      style: TextStyle(color: kNavy, fontSize: 12.5)),
+                ],
               ),
-            ),
+            ],
           ],
-        ],
+        ),
       ),
     );
   }
@@ -1408,27 +1267,27 @@ class _NotificationsTab extends StatelessWidget {
       valueListenable: CityCareStore.instance.notifications,
       builder: (_, items, __) {
         if (items.isEmpty) {
-          return const Center(
-            child: Text(
-              'No notifications yet.',
-              style: TextStyle(color: kMuted),
-            ),
+          return ListView(
+            children: const [
+              EmptyState(
+                icon: Icons.notifications_none,
+                chip: 'No notifications',
+                body:
+                    "You don't have any notifications yet. We'll let you know about updates here.",
+              ),
+            ],
           );
         }
-
         return ListView.separated(
           padding: const EdgeInsets.all(16),
           itemCount: items.length,
           separatorBuilder: (_, __) => const SizedBox(height: 10),
-          itemBuilder: (_, idx) {
-            final item = items[idx];
-            final hh = item.time.hour.toString().padLeft(2, '0');
-            final mm = item.time.minute.toString().padLeft(2, '0');
-
+          itemBuilder: (_, i) {
+            final n = items[i];
             return Container(
               padding: const EdgeInsets.all(12),
               decoration: BoxDecoration(
-                color: item.unread
+                color: n.unread
                     ? kGreenLight.withValues(alpha: 0.45)
                     : Colors.white,
                 border: Border.all(color: kNavy, width: 1.2),
@@ -1437,39 +1296,31 @@ class _NotificationsTab extends StatelessWidget {
               child: Row(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  const Icon(Icons.notifications_active_outlined, color: kNavy),
+                  const Icon(Icons.notifications_active_outlined,
+                      color: kNavy),
                   const SizedBox(width: 10),
                   Expanded(
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Row(
-                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
                           children: [
                             Expanded(
-                              child: Text(
-                                item.title,
+                              child: Text(n.title,
+                                  style: const TextStyle(
+                                      color: kNavy,
+                                      fontWeight: FontWeight.w700,
+                                      fontSize: 13.5)),
+                            ),
+                            Text(formatStamp(n.time),
                                 style: const TextStyle(
-                                  color: kNavy,
-                                  fontWeight: FontWeight.w700,
-                                  fontSize: 13.5,
-                                ),
-                              ),
-                            ),
-                            Text(
-                              '$hh:$mm',
-                              style: const TextStyle(
-                                color: kMuted,
-                                fontSize: 11,
-                              ),
-                            ),
+                                    color: kMuted, fontSize: 11)),
                           ],
                         ),
                         const SizedBox(height: 4),
-                        Text(
-                          item.body,
-                          style: const TextStyle(color: kNavy, fontSize: 12.5),
-                        ),
+                        Text(n.body,
+                            style: const TextStyle(
+                                color: kNavy, fontSize: 12.5)),
                       ],
                     ),
                   ),
@@ -1483,58 +1334,289 @@ class _NotificationsTab extends StatelessWidget {
   }
 }
 
-// ---------- Common Widgets ----------
-class _TitleChip extends StatelessWidget {
-  final String text;
-  const _TitleChip(this.text);
+// ======================================================
+// REPORT DETAIL + citizen confirmation
+// ======================================================
+class ReportDetailScreen extends StatefulWidget {
+  final ReportTicket ticket;
+  const ReportDetailScreen({super.key, required this.ticket});
 
   @override
-  Widget build(BuildContext context) {
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
-      decoration: BoxDecoration(
-        border: Border.all(color: kNavy, width: 1.5),
-        borderRadius: BorderRadius.circular(10),
-      ),
-      child: Text(
-        text,
-        style: const TextStyle(
-          color: kNavy,
-          fontSize: 15,
-          fontWeight: FontWeight.w600,
-        ),
-      ),
-    );
-  }
+  State<ReportDetailScreen> createState() => _ReportDetailScreenState();
 }
 
-class _GreenButton extends StatelessWidget {
-  final String label;
-  final VoidCallback? onTap;
+class _ReportDetailScreenState extends State<ReportDetailScreen> {
+  bool _busy = false;
 
-  const _GreenButton({required this.label, required this.onTap});
+  Future<void> _respond(ReportTicket t, bool fixed) async {
+    setState(() => _busy = true);
+    String msg;
+    try {
+      final res = await CityCareStore.instance.confirmFix(t, fixed);
+      msg = res.message;
+    } catch (_) {
+      msg = 'Could not reach the server. Try again.';
+    }
+    if (!mounted) return;
+    setState(() => _busy = false);
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(SnackBar(content: Text(msg)));
+  }
 
   @override
   Widget build(BuildContext context) {
-    return SizedBox(
-      width: double.infinity,
-      height: 52,
-      child: ElevatedButton(
-        onPressed: onTap,
-        style: ElevatedButton.styleFrom(
-          backgroundColor: kGreen,
-          disabledBackgroundColor: kGreenLight,
-          foregroundColor: kNavy,
-          elevation: 0,
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(16),
+    return ValueListenableBuilder<List<ReportTicket>>(
+      valueListenable: CityCareStore.instance.tickets,
+      builder: (_, list, __) {
+        final live = list.where((x) => x.id == widget.ticket.id);
+        final t = live.isNotEmpty ? live.first : widget.ticket;
+        final photoPath = CityCareStore.instance.localPhotos[t.id];
+
+        return Scaffold(
+          backgroundColor: Colors.white,
+          body: SafeArea(
+            child: Column(
+              children: [
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(4, 8, 16, 0),
+                  child: Row(
+                    children: [
+                      IconButton(
+                        icon: const Icon(Icons.arrow_back, color: kNavy),
+                        onPressed: () => Navigator.maybePop(context),
+                      ),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text('${t.id} • ${t.problem.oneLine}',
+                                style: const TextStyle(
+                                    color: kNavy,
+                                    fontSize: 16,
+                                    fontWeight: FontWeight.w700)),
+                            Text(t.deptLabel,
+                                style: const TextStyle(
+                                    color: kMuted, fontSize: 12)),
+                          ],
+                        ),
+                      ),
+                      if (t.isDemo) const DemoChip(),
+                    ],
+                  ),
+                ),
+                Expanded(
+                  child: SingleChildScrollView(
+                    padding: const EdgeInsets.all(16),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        SizedBox(
+                          height: 130,
+                          child: Row(
+                            children: [
+                              Expanded(
+                                child: ClipRRect(
+                                  borderRadius: BorderRadius.circular(14),
+                                  child: photoPath != null
+                                      ? Image.file(File(photoPath),
+                                          fit: BoxFit.cover,
+                                          height: double.infinity)
+                                      : Container(
+                                          color: kGreenLight,
+                                          child: Column(
+                                            mainAxisAlignment:
+                                                MainAxisAlignment.center,
+                                            children: [
+                                              const Icon(Icons.photo_outlined,
+                                                  color: kNavy, size: 32),
+                                              const SizedBox(height: 4),
+                                              Text(
+                                                t.hasPhoto
+                                                    ? 'Photo attached'
+                                                    : 'No photo',
+                                                style: const TextStyle(
+                                                    color: kNavy,
+                                                    fontSize: 12),
+                                              ),
+                                            ],
+                                          ),
+                                        ),
+                                ),
+                              ),
+                              const SizedBox(width: 10),
+                              Expanded(
+                                child: ClipRRect(
+                                  borderRadius: BorderRadius.circular(14),
+                                  child: Stack(
+                                    children: [
+                                      FlutterMap(
+                                        options: MapOptions(
+                                          initialCenter: t.location,
+                                          initialZoom: 16,
+                                          interactionOptions:
+                                              const InteractionOptions(
+                                                  flags:
+                                                      InteractiveFlag.none),
+                                        ),
+                                        children: [
+                                          TileLayer(
+                                            urlTemplate:
+                                                'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
+                                            userAgentPackageName:
+                                                'com.citycare.city_care',
+                                          ),
+                                          MarkerLayer(markers: [
+                                            Marker(
+                                              point: t.location,
+                                              width: 36,
+                                              height: 36,
+                                              alignment: Alignment.topCenter,
+                                              child: const Icon(
+                                                  Icons.location_on,
+                                                  size: 36,
+                                                  color: Colors.redAccent),
+                                            ),
+                                          ]),
+                                        ],
+                                      ),
+                                      Positioned(
+                                        left: 6,
+                                        bottom: 6,
+                                        child: Container(
+                                          padding: const EdgeInsets.symmetric(
+                                              horizontal: 8, vertical: 2),
+                                          decoration: BoxDecoration(
+                                            color: Colors.white,
+                                            border: Border.all(color: kNavy),
+                                            borderRadius:
+                                                BorderRadius.circular(10),
+                                          ),
+                                          child: const Text('Kocasinan',
+                                              style: TextStyle(
+                                                  color: kNavy, fontSize: 11)),
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                        const SizedBox(height: 12),
+                        Container(
+                          width: double.infinity,
+                          padding: const EdgeInsets.all(10),
+                          decoration: BoxDecoration(
+                            border: Border.all(color: kNavy, width: 1.2),
+                            borderRadius: BorderRadius.circular(12),
+                          ),
+                          child: Text(
+                            t.description.isEmpty
+                                ? 'No description added.'
+                                : t.description,
+                            style: const TextStyle(color: kNavy, fontSize: 13),
+                          ),
+                        ),
+                        const SizedBox(height: 12),
+                        Container(
+                          padding: const EdgeInsets.all(8),
+                          decoration: BoxDecoration(
+                            border: Border.all(color: kNavy, width: 1.2),
+                            borderRadius: BorderRadius.circular(14),
+                          ),
+                          child: StageTimeline(ticket: t, detailed: true),
+                        ),
+                        const SizedBox(height: 12),
+                        Text(
+                          '${t.confirmations + 1} people reported or confirmed this issue.',
+                          style: const TextStyle(color: kMuted, fontSize: 12),
+                        ),
+                        const SizedBox(height: 12),
+                        if (t.awaitingConfirmation) ...[
+                          Container(
+                            width: double.infinity,
+                            padding: const EdgeInsets.all(12),
+                            decoration: BoxDecoration(
+                              color: kAmber,
+                              borderRadius: BorderRadius.circular(12),
+                            ),
+                            child: const Row(
+                              children: [
+                                Icon(Icons.warning_amber_rounded,
+                                    color: kNavy),
+                                SizedBox(width: 10),
+                                Expanded(
+                                  child: Column(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
+                                    children: [
+                                      Text('Awaiting citizen confirmation',
+                                          style: TextStyle(
+                                              color: kNavy,
+                                              fontWeight: FontWeight.w700)),
+                                      Text(
+                                          'Report stays open until you confirm.',
+                                          style: TextStyle(
+                                              color: kNavy, fontSize: 12.5)),
+                                    ],
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                          const SizedBox(height: 12),
+                          if (t.isMine || t.isDemo) ...[
+                            GreenButton(
+                              label: _busy ? 'Please wait...' : 'Is it fixed? Confirm',
+                              onTap: _busy ? null : () => _respond(t, true),
+                            ),
+                            const SizedBox(height: 10),
+                            NavyOutlinedButton(
+                              label: 'Not fixed yet',
+                              onTap: _busy ? null : () => _respond(t, false),
+                            ),
+                            const SizedBox(height: 8),
+                            const Center(
+                              child: Text('Not fixed yet → keep report open',
+                                  style:
+                                      TextStyle(color: kMuted, fontSize: 12)),
+                            ),
+                          ],
+                        ],
+                        if (t.resolved)
+                          Container(
+                            width: double.infinity,
+                            padding: const EdgeInsets.all(12),
+                            decoration: BoxDecoration(
+                              color: kGreenLight,
+                              borderRadius: BorderRadius.circular(12),
+                            ),
+                            child: const Row(
+                              children: [
+                                Icon(Icons.verified_outlined, color: kNavy),
+                                SizedBox(width: 10),
+                                Expanded(
+                                  child: Text(
+                                    'Resolved. Thanks for confirming!',
+                                    style: TextStyle(
+                                        color: kNavy,
+                                        fontWeight: FontWeight.w700),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                      ],
+                    ),
+                  ),
+                ),
+              ],
+            ),
           ),
-        ),
-        child: Text(
-          label,
-          style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w700),
-        ),
-      ),
+        );
+      },
     );
   }
 }

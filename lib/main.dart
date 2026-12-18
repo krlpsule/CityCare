@@ -1,4 +1,6 @@
 import 'package:flutter/material.dart';
+
+import 'app_theme.dart';
 import 'citycare_screens.dart';
 
 void main() {
@@ -22,7 +24,7 @@ class CityCareApp extends StatelessWidget {
         ),
         scaffoldBackgroundColor: Colors.white,
       ),
-      home: const CityCareHomeScreen(),
+      home: const MainShell(),
     );
   }
 }
